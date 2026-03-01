@@ -1,0 +1,13 @@
+cat > .gitignore << EOF
+*.o
+*.a
+*.so
+*.elf
+*.bin
+*.out
+build/
+cmake-build-*/
+.vscode/
+.idea/
+*.log
+EOF
