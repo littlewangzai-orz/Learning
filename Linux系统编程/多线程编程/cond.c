@@ -1,28 +1,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <string.h>
 #include <pthread.h>
-
-#define PRODUCER_COUNT 3
-#define CONSUMER_COUNT 3
-#define QUEUE_CAPACITY 5
 
 /*
  * 练习目标:
- * 1. 用链表实现一个有界队列.
- * 2. 用 mutex 保护共享资源.
- * 3. 用两个条件变量:
- *    - not_empty: 队列非空, 消费者才能消费
- *    - not_full : 队列未满, 生产者才能生产
- * 4. 生产者使用尾插, 消费者使用头删.
- * 5. wait 前一定要用 while 检查条件.
+ * 1. 使用链表模拟任务队列.
+ * 2. 使用互斥锁保护共享资源 head.
+ * 3. 使用条件变量实现 "队列为空时消费者阻塞等待".
+ * 4. 生产者放入新节点后通知消费者.
+ * 5. 消费者必须用 while 检查队列是否为空, 不要写成 if.
  *
- * 你需要自己补全的关键点:
- * 1. 维护 head / tail / queue_size.
- * 2. 队列满时生产者阻塞.
- * 3. 队列空时消费者阻塞.
- * 4. 生产后通知 not_empty.
- * 5. 消费后通知 not_full.
+ * 建议你先完成基础版:
+ * 1. producer 中创建节点, 头插到链表.
+ * 2. consumer 中从链表头取出节点并释放.
+ * 3. main 中创建多个生产者和消费者线程.
+ *
+ * 完成后可以继续挑战:
+ * 1. 把 pthread_cond_broadcast 改成 pthread_cond_signal 观察现象.
+ * 2. 给线程参数传编号, 打印更清晰的日志.
+ * 3. 增加退出条件, 让程序可以正常回收资源后结束.
  */
 
 typedef struct Node
@@ -31,13 +29,9 @@ typedef struct Node
     struct Node* next;
 } Node;
 
+pthread_cond_t cond;
 pthread_mutex_t mutex;
-pthread_cond_t not_empty;
-pthread_cond_t not_full;
-
 Node* head = NULL;
-Node* tail = NULL;
-int queue_size = 0;
 
 void* producer(void* arg)
 {
@@ -45,26 +39,36 @@ void* producer(void* arg)
     {
         pthread_mutex_lock(&mutex);
 
-        while(queue_size == QUEUE_CAPACITY)
-        {
-            /* TODO: 等待队列出现空位 */
-            /* pthread_cond_wait(&not_full, &mutex); */
+        /*
+         * TODO:
+         * 1. 创建一个新节点.
+         * 2. 给 number 赋值.
+         * 3. 用尾插法把节点加入链表.
+         * 4. 打印生产日志.
+         */
+        Node* node = (Node*) malloc(sizeof(Node));
+        node->number = rand() % 100;
+        node->next = NULL;
+        if(head == NULL){
+            head = node;
+        } else {
+            Node* tail = head;
+            while(tail->next != NULL)
+            {
+                tail = tail->next;
+            }
+            tail->next = node;
         }
+        printf("Producer %ld produced %d\n", pthread_self(), node->number);
+        pthread_mutex_unlock(&mutex);
 
         /*
          * TODO:
-         * 1. 创建新节点并初始化.
-         * 2. 使用尾插法入队:
-         *    - 空队列时同时更新 head 和 tail
-         *    - 非空时 tail->next = node; tail = node;
-         * 3. queue_size++
-         * 4. 打印生产日志
+         * 至少通知一个等待中的消费者.
+         * 可选: 比较 signal 和 broadcast 的行为区别.
          */
-
-        /* TODO: 通知消费者队列非空了 */
-        /* pthread_cond_signal(&not_empty); */
-
-        pthread_mutex_unlock(&mutex);
+        pthread_cond_broadcast(&cond);
+        /* TODO: 模拟生产耗时. */
         sleep(rand() % 3);
     }
 
@@ -77,72 +81,84 @@ void* consumer(void* arg)
     {
         pthread_mutex_lock(&mutex);
 
-        while(queue_size == 0)
+        /*
+         * TODO:
+         * 当队列为空时阻塞等待.
+         * 注意:
+         * 1. 必须用 while, 不能用 if.
+         * 2. pthread_cond_wait 会先解锁, 被唤醒后再重新加锁.
+         */
+        while(head == NULL)
         {
-            /* TODO: 等待队列里有数据 */
-            /* pthread_cond_wait(&not_empty, &mutex); */
+            /* TODO: 调用 pthread_cond_wait(&cond, &mutex); */
+            pthread_cond_wait(&cond, &mutex);
         }
 
         /*
          * TODO:
          * 1. 取出头结点.
-         * 2. head 向后移动.
-         * 3. 如果删完后队列为空, 别忘了 tail = NULL.
-         * 4. queue_size--
-         * 5. 打印消费日志
-         * 6. free 节点
+         * 3. 打印消费日志.
+         * 4. 释放节点内存.
          */
-
-        /* TODO: 通知生产者队列有空位了 */
-        /* pthread_cond_signal(&not_full); */
-
+        Node *node = head;
+        head = node->next;
+        printf("Consumer %ld consumed %d\n", pthread_self(), node->number);
+        free(node);
         pthread_mutex_unlock(&mutex);
+
+        /* TODO: 模拟消费耗时. */
         sleep(rand() % 3);
     }
 
     return NULL;
 }
 
-int main(void)
+int main()
 {
-    pthread_t ptid[PRODUCER_COUNT];
-    pthread_t ctid[CONSUMER_COUNT];
-
-    /* TODO: 初始化 mutex / not_empty / not_full */
+    /* TODO: 初始化条件变量和互斥锁. */
+    pthread_cond_init(&cond, NULL);
     pthread_mutex_init(&mutex, NULL);
-    pthread_cond_init(&not_empty, NULL);
-    pthread_cond_init(&not_full, NULL);
 
-    /* TODO: 创建多个生产者线程 */
-    for(int i = 0; i < PRODUCER_COUNT; ++i)
+    pthread_t ptid[5];
+    pthread_t ctid[5];
+
+    /*
+     * TODO:
+     * 1. 创建多个生产者线程.
+     * 2. 创建多个消费者线程.
+     */
+    for(int i=0; i<5; ++i)
     {
-        /* pthread_create(&ptid[i], NULL, producer, NULL); */
+        /* TODO: pthread_create(&ptid[i], NULL, producer, NULL); */
+        pthread_create(&ptid[i], NULL, producer, NULL);
+        printf("Created producer thread %ld\n", ptid[i]);
     }
 
-    /* TODO: 创建多个消费者线程 */
-    for(int i = 0; i < CONSUMER_COUNT; ++i)
+    for(int i=0; i<5; ++i)
     {
-        /* pthread_create(&ctid[i], NULL, consumer, NULL); */
+        /* TODO: pthread_create(&ctid[i], NULL, consumer, NULL); */
+        pthread_create(&ctid[i], NULL, consumer, NULL);
     }
 
     /*
-     * 现在 producer / consumer 都是死循环,
-     * 所以 join 之后主线程会一直等待.
-     * 等你将来加退出条件后, 再把 join 真正补全体验完整回收流程.
+     * TODO:
+     * 当前线程函数里是死循环, join 会一直阻塞.
+     * 先保留 join 写法, 等你以后加了退出条件再体验完整回收流程.
      */
-    for(int i = 0; i < PRODUCER_COUNT; ++i)
+    for(int i=0; i<5; ++i)
     {
-        /* pthread_join(ptid[i], NULL); */
+        /* TODO: pthread_join(ptid[i], NULL); */
+        pthread_join(ptid[i], NULL);
     }
 
-    for(int i = 0; i < CONSUMER_COUNT; ++i)
+    for(int i=0; i<5; ++i)
     {
-        /* pthread_join(ctid[i], NULL); */
+        /* TODO: pthread_join(ctid[i], NULL); */
+        pthread_join(ctid[i], NULL);
     }
 
-    /* TODO: 销毁 mutex / not_empty / not_full */
-    pthread_cond_destroy(&not_empty);
-    pthread_cond_destroy(&not_full);
+    /* TODO: 销毁条件变量和互斥锁. */
+    pthread_cond_destroy(&cond);
     pthread_mutex_destroy(&mutex);
 
     return 0;
